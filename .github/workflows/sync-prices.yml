@@ -1,0 +1,149 @@
+# Every hour: download the supermarket chains' price files, build the Sal Hacham app with the
+# fresh data and publish it to GitHub Pages. Free on a public repository; a run takes about
+# five minutes.
+#
+# This repository holds only the automation. The app's source code is in a private repository;
+# each run checks it out with a read-only deploy key (the APP_DEPLOY_KEY secret).
+#
+# Three clocks start it:
+# - The hourly jobs that run in Israel, right after they upload the chains that only answer
+#   from Israel.
+# - An outside timer at the top of every hour, sending source=timer.
+# - GitHub's own schedule, which is unreliable (runs are delayed or dropped for hours).
+# The timer's and the schedule's runs step aside when a run already rebuilt the site in the last
+# 45 minutes, so the hourly jobs and the timer do not both rebuild every hour.
+name: Sync prices and deploy
+
+on:
+  schedule:
+    # Chains publish new full price files during the day as well as at night. Minute 17, not 0:
+    # GitHub delays or drops scheduled runs at the top of the hour, when it is busiest.
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      allow_shrink:
+        description: Deploy even if a chain lost many stores (a first deploy, or a chain that really went away)
+        type: boolean
+        default: false
+      source:
+        description: Who asked for this run ("timer" for the outside hourly timer)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  # A timer or scheduled run is not needed when a run rebuilt the site in the last 45 minutes.
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.recent.outputs.skip }}
+    steps:
+      # GitHub switches off scheduled workflows in a public repository that had no activity for
+      # 60 days, and this repository rarely gets a commit. Enabling a workflow again counts as
+      # activity, so every run renews both workflows.
+      - name: Keep the schedules alive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for w in sync-prices.yml health.yml; do
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$w/enable" || echo "Could not renew $w"
+          done
+      - id: recent
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          skip=false
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.source }}" = "timer" ]; then
+            since=$(date -u -d '45 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+            # Recent successful runs; a run that itself stepped aside does not count, only one whose
+            # build job really ran.
+            for id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow sync-prices.yml --limit 8 \
+              --json databaseId,createdAt,conclusion --jq ".[] | select(.createdAt >= \"$since\" and .conclusion == \"success\") | .databaseId"); do
+              built=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name == "build" and .conclusion == "success")] | length' || echo 0)
+              if [ "${built:-0}" -gt 0 ]; then skip=true; echo "Run $id rebuilt the site in the last 45 minutes; skipping."; break; fi
+            done
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # The app's source code, from the private repository. The key can only read that one
+      # repository, and it is removed from the runner right after the checkout.
+      - name: App source code
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ github.repository_owner }}/sal-hacham-app
+          ssh-key: ${{ secrets.APP_DEPLOY_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      # Several chains refuse connections from servers outside Israel. Their prices are fetched
+      # in Israel and kept as files on this repository's "local-data" release: local-data.tar
+      # and local-data-superpharm.tar (Super-Pharm also refuses cloud servers inside Israel, so
+      # it comes from a home connection). Both are joined into one folder, the newer copy of a
+      # store winning.
+      - name: Prices fetched from Israel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # The checked-out code belongs to another repository; the release is this one's.
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p local-data/dl
+          for f in local-data.tar local-data-superpharm.tar; do
+            if gh release download local-data --pattern "$f" --dir local-data/dl; then
+              mkdir -p "local-data/${f%.tar}" && tar -xf "local-data/dl/$f" -C "local-data/${f%.tar}"
+            else
+              echo "No $f uploaded yet."
+            fi
+          done
+          node scripts/sync/merge-local.ts local-data/data local-data/local-data/data local-data/local-data-superpharm/data
+      # Stores that did not come back this time keep their last prices: from the Israel-side
+      # file or from the site as it is published now, whichever is newer. If too few stores come
+      # back in total, a chain loses more than 30% of its stores (or all chains 20%) compared with
+      # the published site, or neither the site nor the Israel-side file can be read, the job
+      # fails here and the current site stays online.
+      # Three chains on the shared price server have a password as well as a public user name.
+      # The Consumer Protection Authority publishes both on its list of chains; the passwords are
+      # kept as repository secrets rather than in the code. A chain whose secret is empty is
+      # skipped, and the rest of the run is unaffected.
+      - env:
+          PRICES_PASSWORD_SUPERYUDA: ${{ secrets.PRICES_PASSWORD_SUPERYUDA }}
+          PRICES_PASSWORD_SALACHDABACH: ${{ secrets.PRICES_PASSWORD_SALACHDABACH }}
+          PRICES_PASSWORD_YELLOW: ${{ secrets.PRICES_PASSWORD_YELLOW }}
+        run: >-
+          npm run sync -- --min-stores 400 --fallback local-data/data
+          --previous-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/"
+          ${{ inputs.allow_shrink && '--allow-shrink' || '' }}
+      - run: rm -rf local-data
+      - run: npm run build
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
