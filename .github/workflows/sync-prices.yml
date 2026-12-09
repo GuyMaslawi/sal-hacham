@@ -131,6 +131,20 @@ jobs:
           npm run sync -- --min-stores 400 --fallback local-data/data
           --previous-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/"
           ${{ inputs.allow_shrink && '--allow-shrink' || '' }}
+      # A phone that already holds a store's prices downloads only what changed since. For that
+      # the new price lists are compared with the ones the previous run published, taken from
+      # that run's saved site on GitHub rather than from the live site (which would use up its
+      # traffic allowance). This step can never stop the site from being published: if anything
+      # in it fails, no patches go out this hour and phones download full files, as before.
+      - name: What changed since the last publication
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          bash scripts/published-data.sh published
+          node scripts/sync/patches.ts --out public/data --previous published/data || rm -rf public/data/p
+          rm -rf published
       - run: rm -rf local-data
       - run: npm run build
       - uses: actions/configure-pages@v5
