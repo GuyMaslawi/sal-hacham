@@ -146,6 +146,26 @@ jobs:
           node scripts/sync/patches.ts --out public/data --previous published/data || rm -rf public/data/p
           rm -rf published
       - run: rm -rf local-data
+      # GitHub Pages allows this site about 100 GB of traffic a month, some 20,000 shoppers. The
+      # price files are therefore also copied to Cloudflare, whose free plan serves static files
+      # with no traffic limit. Only once the copy answers with this hour's files is data/host.json
+      # written, telling the apps to read from it. Nothing happens until the Cloudflare secrets
+      # exist (scripts/set-cloudflare.sh); setting the repository variable DATA_MIRROR to "off"
+      # switches the copy off. If anything here fails, no host.json goes out this hour, the apps
+      # read from GitHub Pages as before, and the site is published as usual.
+      - name: Copy the prices to Cloudflare
+        if: vars.DATA_MIRROR != 'off'
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "No Cloudflare account connected; the apps read the prices from GitHub Pages."
+            exit 0
+          fi
+          bash scripts/mirror/deploy.sh public/data
       - run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
