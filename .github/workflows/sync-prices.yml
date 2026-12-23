@@ -49,14 +49,12 @@ jobs:
     steps:
       # GitHub switches off scheduled workflows in a public repository that had no activity for
       # 60 days, and this repository rarely gets a commit. Enabling a workflow again counts as
-      # activity, so every run renews both workflows.
-      - name: Keep the schedules alive
+      # activity, so every run renews this workflow.
+      - name: Keep the schedule alive
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for w in sync-prices.yml health.yml; do
-            gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$w/enable" || echo "Could not renew $w"
-          done
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/sync-prices.yml/enable" || echo "Could not renew the schedule"
       - id: recent
         env:
           GH_TOKEN: ${{ github.token }}
