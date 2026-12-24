@@ -117,7 +117,7 @@ jobs:
       # back in total, a chain loses more than 30% of its stores (or all chains 20%) compared with
       # the published site, or neither the site nor the Israel-side file can be read, the job
       # fails here and the current site stays online.
-      # Three chains on the shared price server have a password as well as a public user name.
+      # Some chains on the shared price server have a password as well as a public user name.
       # The Consumer Protection Authority publishes both on its list of chains; the passwords are
       # kept as repository secrets rather than in the code. A chain whose secret is empty is
       # skipped, and the rest of the run is unaffected.
@@ -125,6 +125,8 @@ jobs:
           PRICES_PASSWORD_SUPERYUDA: ${{ secrets.PRICES_PASSWORD_SUPERYUDA }}
           PRICES_PASSWORD_SALACHDABACH: ${{ secrets.PRICES_PASSWORD_SALACHDABACH }}
           PRICES_PASSWORD_YELLOW: ${{ secrets.PRICES_PASSWORD_YELLOW }}
+          PRICES_PASSWORD_STOPMARKET: ${{ secrets.PRICES_PASSWORD_STOPMARKET }}
+          PRICES_PASSWORD_FRESHMARKET: ${{ secrets.PRICES_PASSWORD_FRESHMARKET }}
         run: >-
           npm run sync -- --min-stores 400 --fallback local-data/data
           --previous-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/"
