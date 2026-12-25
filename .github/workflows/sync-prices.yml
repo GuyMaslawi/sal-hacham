@@ -176,3 +176,31 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # Once a day, after the site is online, puts away what every product cost that day, in the
+  # release "price-history". The chains publish only today's prices, so a day nobody kept is
+  # gone. In the other hours the script sees there is nothing to do and stops within seconds. A
+  # failure here never counts against the run: the site is already published, and the next hour
+  # tries again.
+  history:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    permissions:
+      contents: write # the release's files
+      actions: read # the site this run built
+    steps:
+      - name: App source code
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ github.repository_owner }}/sal-hacham-app
+          ssh-key: ${{ secrets.APP_DEPLOY_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Keep today's prices
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/history/keep.sh
