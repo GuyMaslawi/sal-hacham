@@ -1,0 +1,35 @@
+# Twice a day, checks that prices keep flowing (scripts/health.ts in the app's repository): every
+# chain is recent, the site is being rebuilt, the Cloudflare copy answers and no day is missing
+# from the price history. When something is wrong the run fails, and GitHub emails the owner about
+# a failed run. Nothing is posted: this repository's issues are open to everyone.
+#
+# It runs here because free runs in a private repository are limited, and from 2026-12-23 on
+# GitHub refused to start this one there.
+name: Health check
+
+on:
+  schedule:
+    - cron: '41 5,17 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: App source code
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ github.repository_owner }}/sal-hacham-app
+          ssh-key: ${{ secrets.APP_DEPLOY_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Are the prices flowing?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/health.ts
